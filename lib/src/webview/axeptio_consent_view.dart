@@ -23,6 +23,58 @@ if (typeof window.axeptioAppSdk.onEvent !== 'function') {
 }
 ''';
 
+/// Cover-image fallback. The widget renders its cover as a `<video>` with no
+/// poster, so whenever playback is refused (a missing user gesture, a codec the
+/// device cannot decode) the area is left blank. Derive a still frame from the
+/// same imgix URL and set it as the poster.
+const String _coverPosterScript = r'''
+(function () {
+    if (window.__axeptioCoverPoster) { return; }
+    window.__axeptioCoverPoster = true;
+
+    var IMGIX_HOSTS = ['axeptio-videos.imgix.net', 'axeptio.imgix.net'];
+
+    function posterUrlFor(video) {
+        var sources = video.querySelectorAll('source');
+        for (var i = 0; i < sources.length; i++) {
+            var raw = sources[i].getAttribute('src');
+            if (!raw) { continue; }
+            var url;
+            try { url = new URL(raw, document.baseURI); } catch (e) { continue; }
+            if (IMGIX_HOSTS.indexOf(url.hostname) === -1) { continue; }
+            if (!url.pathname.toLowerCase().endsWith('.mp4')) { continue; }
+            url.searchParams.set('fm', 'jpg');
+            url.searchParams.delete('video-codec');
+            return url.toString();
+        }
+        return null;
+    }
+
+    function collectVideos(root, found) {
+        root.querySelectorAll('*').forEach(function (el) {
+            if (el.shadowRoot) { collectVideos(el.shadowRoot, found); }
+            if (el.tagName === 'VIDEO') { found.push(el); }
+        });
+        return found;
+    }
+
+    function applyPosters() {
+        collectVideos(document, []).forEach(function (video) {
+            if (video.poster) { return; }
+            var poster = posterUrlFor(video);
+            if (poster) { video.poster = poster; }
+        });
+    }
+
+    applyPosters();
+    var ticks = 0;
+    var timer = setInterval(function () {
+        applyPosters();
+        if (++ticks >= 120) { clearInterval(timer); }
+    }, 500);
+})();
+''';
+
 class AxeptioConsentView extends StatefulWidget {
   final Uri consentUrl;
   final bool attDenied;
@@ -153,6 +205,7 @@ class AxeptioConsentViewState extends State<AxeptioConsentView> {
     }
     try {
       await controller.runJavaScript(_androidPolyfillScript);
+      await controller.runJavaScript(_coverPosterScript);
       if (localStorageOk) {
         _androidInjected = true;
       }
